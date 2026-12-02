@@ -169,8 +169,26 @@ fn is_valid_hex_color(value: &str) -> bool {
     bytes.len() == 7 && bytes[0] == b'#' && bytes[1..].iter().all(|b| b.is_ascii_hexdigit())
 }
 
-/// Locate `~/.dnss` (`%USERPROFILE%` on Windows, `$HOME` elsewhere).
+/// Resolve a portable data directory (`<exe_dir>/dnss-data`) when a
+/// `portable.flag` or `.portable` marker file sits next to the executable.
+fn resolve_portable_dir(exe_dir: &std::path::Path) -> Option<PathBuf> {
+    if exe_dir.join("portable.flag").is_file() || exe_dir.join(".portable").is_file() {
+        Some(exe_dir.join("dnss-data"))
+    } else {
+        None
+    }
+}
+
+/// Locate the active config directory: `<exe_dir>/dnss-data` in portable mode,
+/// or `~/.dnss` (`%USERPROFILE%` on Windows, `$HOME` elsewhere) otherwise.
 fn config_dir() -> Option<PathBuf> {
+    if let Some(portable_dir) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().and_then(resolve_portable_dir))
+    {
+        return Some(portable_dir);
+    }
+
     std::env::var_os("USERPROFILE")
         .filter(|value| !value.is_empty())
         .or_else(|| std::env::var_os("HOME").filter(|value| !value.is_empty()))
@@ -604,5 +622,19 @@ mod tests {
             "dns.servers": [{ "name": "Broken", "primary": "999.0.0.1" }]
         });
         assert!(normalize_settings_value(raw.as_object().unwrap(), true).is_err());
+    }
+
+    #[test]
+    fn portable_dir_uses_sibling_dnss_data_when_flag_present() {
+        let base = std::env::temp_dir().join(format!("dnss-portable-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+
+        assert_eq!(resolve_portable_dir(&base), None);
+
+        fs::write(base.join("portable.flag"), b"").unwrap();
+        assert_eq!(resolve_portable_dir(&base), Some(base.join("dnss-data")));
+
+        let _ = fs::remove_dir_all(&base);
     }
 }

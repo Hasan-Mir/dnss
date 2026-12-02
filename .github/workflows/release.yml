@@ -70,6 +70,37 @@ jobs:
                   prerelease: false
                   args: ${{ matrix.args }}
 
+            - name: Package & upload Windows portable zip
+              if: matrix.platform == 'windows-latest'
+              shell: pwsh
+              env:
+                  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+              run: |
+                  $stage = Join-Path $env:RUNNER_TEMP "dnss-portable"
+                  New-Item -ItemType Directory -Force -Path $stage | Out-Null
+                  Copy-Item "packages/gui/src-tauri/target/release/dnss.exe" (Join-Path $stage "DNSS.exe")
+                  New-Item -ItemType File -Force -Path (Join-Path $stage "portable.flag") | Out-Null
+                  @"
+                  DNSS Portable (${{ github.ref_name }})
+                  ==================================
+
+                  1. Portable Data:
+                     Because `portable.flag` is present next to `DNSS.exe`, all settings and
+                     custom DNS profiles are stored in the `dnss-data` folder beside `DNSS.exe`.
+
+                  2. Administrator Privileges:
+                     Switching system DNS requires elevated privileges. Either:
+                     - Right-click `DNSS.exe` and choose "Run as administrator", OR
+                     - Run `DNSS.exe --install-service` once in an elevated terminal to
+                       install the DnssService background service.
+                  "@ | Set-Content -Path (Join-Path $stage "README.txt") -Encoding UTF8
+
+                  $zipName = "DNSS_${{ github.ref_name }}_x64-portable.zip"
+                  $zipPath = Join-Path $env:RUNNER_TEMP $zipName
+                  if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+                  Compress-Archive -Path "$stage/*" -DestinationPath $zipPath -CompressionLevel Optimal
+                  gh release upload "${{ github.ref_name }}" $zipPath --repo "${{ github.repository }}" --clobber
+
     publish:
         needs: build
         runs-on: ubuntu-latest
